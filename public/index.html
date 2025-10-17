@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Docker Monitor Local</title>
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<style>
+  body{font-family:Arial;padding:16px}
+  #containers{display:flex;flex-direction:column;gap:8px}
+  .card{border:1px solid #ddd;padding:8px;border-radius:6px}
+  pre{background:#000;color:#0f0;padding:8px;max-height:240px;overflow:auto}
+  button{margin-right:6px}
+</style>
+</head>
+<body>
+<h2>Docker Monitor (local)</h2>
+<div style="margin-bottom:8px">
+  <button id="refresh">Atualizar lista</button>
+  <button id="events">Assinar eventos</button>
+</div>
+<div id="containers"></div>
+
+<script>
+const API = '/api';
+const socket = io();
+
+document.getElementById('refresh').addEventListener('click', load);
+document.getElementById('events').addEventListener('click', () => {
+  socket.emit('subscribeEvents');
+});
+
+async function load(){
+  const res = await fetch(API + '/containers');
+  if (!res.ok) {
+    const t = await res.text();
+    alert('Erro ao listar containers: ' + t);
+    return;
+  }
+  const list = await res.json();
+  const root = document.getElementById('containers');
+  root.innerHTML = '';
+  list.forEach(c => {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = `
+      <strong>${(c.Names || []).join(', ')} (${c.Id.slice(0,12)})</strong>
+      <div>Image: ${c.Image} — State: ${c.State} — Status: ${c.Status}</div>
+      <div style="margin-top:8px">
+        <button class="start">Start</button>
+        <button class="stop">Stop</button>
+        <button class="restart">Restart</button>
+        <button class="remove">Remove</button>
+        <button class="logs">Ver Logs</button>
+        <button class="stats">Stats</button>
+      </div>
+      <pre class="logArea" style="display:none"></pre>
+    `;
+    root.appendChild(el);
+
+    el.querySelector('.start').onclick = () => action(c.Id, 'start');
+    el.querySelector('.stop').onclick = () => action(c.Id, 'stop');
+    el.querySelector('.restart').onclick = () => action(c.Id, 'restart');
+    el.querySelector('.remove').onclick = () => {
+      if (confirm('Remover container ' + c.Id.slice(0,12) + '?')) action(c.Id, 'remove');
+    };
+
+    const logBtn = el.querySelector('.logs');
+    const logArea = el.querySelector('.logArea');
+    let subscribed = false;
+    let id = c.Id;
+
+    logBtn.onclick = () => {
+      if (!subscribed) {
+        logArea.style.display = 'block';
+        logArea.textContent = 'Conectando aos logs...\n';
+        socket.emit('subscribeLogs', { id: id });
+        subscribed = true;
+        logBtn.textContent = 'Parar Logs';
+      } else {
+        socket.emit('unsubscribeLogs', { id });
+        logArea.style.display = 'none';
+        subscribed = false;
+        logBtn.textContent = 'Ver Logs';
+      }
+    };
+
+    el.querySelector('.stats').onclick = () => {
+      socket.emit('subscribeStats', { id: c.Id });
+      alert('Iniciada assinatura de stats para ' + c.Id.slice(0,12) + '. Veja console (F12) para dados brutos.');
+    };
+
+    // Append log events for this container
+    socket.on('log', (d) => {
+      if (d.id === c.Id) {
+        logArea.textContent += d.line;
+        logArea.scrollTop = logArea.scrollHeight;
+      }
+    });
+  });
+}
+
+socket.on('dockerEvent', (e) => {
+  console.log('dockerEvent', e);
+  const root = document.getElementById('containers');
+  const notice = document.createElement('div');
+  notice.style.border = '1px dashed #666';
+  notice.style.padding = '6px';
+  notice.style.margin = '6px 0';
+  notice.textContent = '[EVENT] ' + (e.Type || '') + ' - ' + JSON.stringify(e.Action || e.status || e);
+  root.prepend(notice);
+});
+
+socket.on('stats', (d) => {
+  console.log('stats', d);
+});
+
+// initial load
+load();
+</script>
+</body>
+</html>
